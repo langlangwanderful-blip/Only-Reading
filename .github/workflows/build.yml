@@ -1,0 +1,21 @@
+name: build
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      # One script for local and CI: restore + Release/x64 build + invariants.
+      # XAML compilation and single-project MSIX both run through MSBuild here.
+      - name: Build and verify
+        shell: pwsh
+        run: ./tools/Verify.ps1
