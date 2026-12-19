@@ -1,0 +1,91 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
+    <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
+    <RootNamespace>只是阅读</RootNamespace>
+    <!-- 对外名称与代码命名空间统一为「只是阅读」；
+         单实例键、日志名与用户数据目录保持原有标识，不影响已安装版本 -->
+    <AssemblyName>只是阅读</AssemblyName>
+    <AssemblyTitle>只是阅读</AssemblyTitle>
+    <Product>只是阅读</Product>
+    <Company>只是阅读</Company>
+    <!-- 嵌入 exe 的 Win32 图标资源：资源管理器/窗口类默认图标（含 Alt+Tab、
+         任务栏悬停预览左上角小图标）都取它；不设置时回退为 Windows 默认程序图标 -->
+    <ApplicationIcon>Assets\App.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <Platforms>x86;x64;ARM64</Platforms>
+    <!-- 简体中文是应用唯一界面语言：makepri 以 zh-CN 为默认语言，
+         Strings\zh-CN\Resources.resw 因此既是默认资源也是中文资源 -->
+    <DefaultLanguage>zh-CN</DefaultLanguage>
+    <RuntimeIdentifiers>win-x86;win-x64;win-arm64</RuntimeIdentifiers>
+    <PublishProfile>win-$(Platform).pubxml</PublishProfile>
+    <UseWinUI>true</UseWinUI>
+    <WinUISDKReferences>false</WinUISDKReferences>
+    <EnableMsixTooling>true</EnableMsixTooling>
+    <Nullable>enable</Nullable>
+    <!-- 当前 Release/x64 为 0 警告：把警告提升为错误，防止回归靠 Verify.ps1
+         的正则兜底；新增警告必须在提交前修掉，与 tools/Verify.ps1 一致。 -->
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <!-- 使用 App.xaml.cs 中 Program 类的显式入口，禁用 XAML 自动生成的 Main（避免 CS5001/CS0017） -->
+    <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.8.260101001" />
+    <PackageReference Include="System.Text.Encoding.CodePages" Version="8.0.0" />
+  </ItemGroup>
+
+
+  <!-- 命令行 build 不会像 VS 部署那样把 Assets 暂存到 loose 注册布局（AppxManifest 所在目录），
+       导致注册后开始菜单/任务栏图标缺失。这里在每次生成后自动复制，保证无需 VS 部署也能正常显示图标。 -->
+  <Target Name="StageAppxAssets" AfterTargets="Build">
+    <ItemGroup>
+      <_AppxAsset Include="$(MSBuildProjectDirectory)\Assets\**\*.*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_AppxAsset)"
+          DestinationFolder="$(OutDir)Assets\%(RecursiveDir)"
+          SkipUnchangedFiles="true" />
+  </Target>
+
+  <ItemGroup>
+    <Content Include="Assets\App.ico" />
+    <Content Include="Assets\AppIcon.png" />
+    <Content Include="Assets\SplashScreen.scale-200.png" />
+    <Content Include="Assets\Square150x150Logo.scale-200.png" />
+    <Content Include="Assets\Square44x44Logo*.png" />
+    <Content Include="Assets\StoreLogo.png" />
+    <Content Include="Assets\Wide310x150Logo.scale-200.png" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Manifest Include="$(ApplicationManifest)" />
+  </ItemGroup>
+
+  <!--
+    Defining the "Msix" ProjectCapability here allows the Single-project MSIX Packaging
+    Tools extension to be activated for this project even if the Windows App SDK Nuget
+    package has not yet been restored.
+  -->
+  <ItemGroup Condition="'$(DisableMsixProjectCapabilityAddedByProject)'!='true' and '$(EnableMsixTooling)'=='true'">
+    <ProjectCapability Include="Msix"/>
+  </ItemGroup>
+
+  <!--
+    Defining the "HasPackageAndPublishMenuAddedByProject" property here allows the Solution
+    Explorer "Package and Publish" context menu entry to be enabled for this project even if
+    the Windows App SDK Nuget package has not yet been restored.
+  -->
+  <PropertyGroup Condition="'$(DisableHasPackageAndPublishMenuAddedByProject)'!='true' and '$(EnableMsixTooling)'=='true'">
+    <HasPackageAndPublishMenu>true</HasPackageAndPublishMenu>
+  </PropertyGroup>
+
+  <!-- Publish Properties -->
+  <PropertyGroup>
+    <PublishReadyToRun Condition="'$(Configuration)' == 'Debug'">False</PublishReadyToRun>
+    <PublishReadyToRun Condition="'$(Configuration)' != 'Debug'">True</PublishReadyToRun>
+    <!-- WinUI XAML 元数据与 System.Text.Json 反射均与裁剪不兼容，发布裁剪后会崩溃，保持关闭 -->
+    <PublishTrimmed>False</PublishTrimmed>
+  </PropertyGroup>
+</Project>

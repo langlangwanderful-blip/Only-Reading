@@ -1,0 +1,336 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Page
+    x:Class="只是阅读.Views.LibraryPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:models="using:只是阅读.Models"
+    xmlns:local="using:只是阅读.Views"
+    NavigationCacheMode="Required">
+
+    <Page.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.ThemeDictionaries>
+                <!-- 封面描边：浅色下透明（靠 ThemeShadow 体现层次）；深色下白色 15%，夜间也能看清封面边缘 -->
+                <ResourceDictionary x:Key="Light">
+                    <SolidColorBrush x:Key="CoverOutlineBrush" Color="Transparent"/>
+                    <!-- 书架 item 悬停/按下常驻圆角底与描边：明暗两套均有足够对比，
+                         按下不再淡出（见 ShelfItemContainerStyle） -->
+                    <SolidColorBrush x:Key="ShelfItemHoverBackgroundBrush" Color="#0A000000"/>
+                    <SolidColorBrush x:Key="ShelfItemHoverOutlineBrush" Color="#1F000000"/>
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="Dark">
+                    <SolidColorBrush x:Key="CoverOutlineBrush" Color="#26FFFFFF"/>
+                    <SolidColorBrush x:Key="ShelfItemHoverBackgroundBrush" Color="#0FFFFFFF"/>
+                    <SolidColorBrush x:Key="ShelfItemHoverOutlineBrush" Color="#26FFFFFF"/>
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="HighContrast">
+                    <SolidColorBrush x:Key="CoverOutlineBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
+                    <SolidColorBrush x:Key="ShelfItemHoverBackgroundBrush" Color="Transparent"/>
+                    <SolidColorBrush x:Key="ShelfItemHoverOutlineBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
+                </ResourceDictionary>
+            </ResourceDictionary.ThemeDictionaries>
+
+            <local:CoverImageConverter x:Key="CoverImageConverter"/>
+            <local:TxtCoverBackgroundConverter x:Key="TxtCoverBackgroundConverter"/>
+            <local:BoolToVisibilityConverter x:Key="BoolToVisibilityConverter"/>
+
+            <!--
+              书架 item 容器样式。悬停圆角底与描边由唯一的 HoverOverlay 负责，
+              其 Opacity 由 LibraryPage.UpdateBookHover 统一推导后直接写入：
+              菜单目标卡优先、其次指针所在卡，同一时刻最多点亮一张。
+              原生 CommonStates 不再驱动这一层（菜单打开后指针焦点转到 flyout，
+              原生状态必然回 Normal，再和代码抢同一属性就会出现「有时消失、有时叠深」）。
+              CommonStates 只保留状态名给 GridViewItem 内部调用，Storyboard 为空。
+              封面按下缩放仍由 DataTemplate 根的事件处理，与容器状态解耦。
+            -->
+            <Style x:Key="ShelfItemContainerStyle" TargetType="GridViewItem">
+                <Setter Property="FontFamily" Value="{ThemeResource ContentControlThemeFontFamily}"/>
+                <Setter Property="FontSize" Value="{ThemeResource ControlContentThemeFontSize}"/>
+                <Setter Property="Background" Value="Transparent"/>
+                <Setter Property="Template">
+                    <Setter.Value>
+                    <ControlTemplate TargetType="GridViewItem">
+                        <Grid Background="{TemplateBinding Background}">
+                            <VisualStateManager.VisualStateGroups>
+                                <!-- 悬停视觉不再交给原生 CommonStates：菜单打开后指针焦点
+                                     转到 flyout，原生状态一定会回 Normal，再和代码抢同一个
+                                     Opacity 就会出现「有时消失、有时叠深」。这里保留状态名
+                                     以兼容 GridViewItem 内部调用，但不再驱动 HoverOverlay；
+                                     HoverOverlay 的 0/1 由指针和菜单状态直接控制。 -->
+                                <VisualStateGroup x:Name="CommonStates">
+                                    <VisualState x:Name="Normal">
+                                        <Storyboard/>
+                                    </VisualState>
+                                    <VisualState x:Name="PointerOver">
+                                        <Storyboard/>
+                                    </VisualState>
+                                    <VisualState x:Name="PointerOverPressed">
+                                        <Storyboard/>
+                                    </VisualState>
+                                    <VisualState x:Name="Pressed">
+                                        <Storyboard/>
+                                    </VisualState>
+                                    <VisualState x:Name="Disabled">
+                                        <Storyboard/>
+                                    </VisualState>
+                                </VisualStateGroup>
+                            </VisualStateManager.VisualStateGroups>
+
+                            <!-- 唯一悬浮层：Opacity 由 LibraryPage.UpdateBookHover 推导后直接写入，
+                                 先熄灭上一张、再点亮这一张，不可能同时亮两张，也不会漏关。
+                                 铺满整个 item（不设 Margin），与选中层的灰底尺寸一致，
+                                 叠加时不会出现「大圈套小圈」。 -->
+                            <Border x:Name="HoverOverlay"
+                                    CornerRadius="8"
+                                    Background="{ThemeResource ShelfItemHoverBackgroundBrush}"
+                                    BorderBrush="{ThemeResource ShelfItemHoverOutlineBrush}"
+                                    BorderThickness="1"
+                                    Opacity="0"/>
+                            <ContentPresenter/>
+                        </Grid>
+                    </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+
+            <DataTemplate x:Key="BookTemplate" x:DataType="models:LibraryBook">
+            <!-- 透明背景让整块 item 区域（封面 + 书名 + 作者 + 进度）可命中：
+                 按下任意位置都触发缩小回弹。子元素之间移动也会冒泡 PointerExited，
+                 恢复时需判断指针是否真的离开了 item（见 LibraryPage.xaml.cs）。
+                 悬停不挂在这里：它由容器（GridViewItem）统一处理，卡片之间 9px 的
+                 边距也算命中范围，与铺满 item 的悬浮层尺寸一致。 -->
+            <Grid Width="165" Margin="9" Background="Transparent" RightTapped="BookItem_RightTapped"
+                  ContextRequested="BookItem_ContextRequested"
+                  PointerPressed="BookItem_PointerPressed"
+                  PointerReleased="BookItem_PointerReleased"
+                  PointerExited="BookItem_PointerExited"
+                  PointerCanceled="BookItem_PointerCanceled"
+                  PointerCaptureLost="BookItem_PointerCaptureLost">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="220"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+
+                <!-- Z 高度 32 投影更明显；深色下黑阴影不可见，
+                     用主题描边（CoverOutlineBrush）在夜间勾勒封面轮廓。
+                     按下缩放由 item 根统一处理（整卡缩放在 Composition 层完成），
+                     Translation 投影与描边原样保留 -->
+                <!-- 封面底只保留中性纯色，不叠加任何额外图形。
+                     冷启动先预解码真封面再创建条目，卡片第一次出现就是真图；
+                     TXT 没有真封面，由内层按书名生成的文字封面兜底。 -->
+                <Border Grid.Row="0" CornerRadius="8" Translation="0,0,32"
+                        BorderThickness="1" BorderBrush="{ThemeResource CoverOutlineBrush}"
+                        Background="{ThemeResource CardBackgroundFillColorDefaultBrush}">
+                    <Border.Shadow>
+                        <ThemeShadow/>
+                    </Border.Shadow>
+                    <Grid>
+                        <!-- TXT 没有可提取的内嵌封面：按书名生成文字封面兜底，避免卡片空白。
+                             只对 Format == "txt" 生效（LibraryBook.ShowTxtCover）；
+                             EPUB 不参与——没有内嵌封面时仍保持原来的空白卡片。
+                             背景色由书名稳定散列到一组深色渐变，同一本书每次启动颜色一致。 -->
+                        <Grid Visibility="{x:Bind ShowTxtCover, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}"
+                              Background="{x:Bind Title, Converter={StaticResource TxtCoverBackgroundConverter}}">
+                            <!-- 书脊：左侧渐变高光 + 一条细压线，让纯色封面有装帧层次 -->
+                            <Border Width="12" HorizontalAlignment="Left">
+                                <Border.Background>
+                                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                                        <GradientStop Color="#3DFFFFFF" Offset="0"/>
+                                        <GradientStop Color="#00FFFFFF" Offset="1"/>
+                                    </LinearGradientBrush>
+                                </Border.Background>
+                            </Border>
+                            <Border Width="1" HorizontalAlignment="Left" Margin="14,0,0,0"
+                                    Background="#26FFFFFF"/>
+
+                            <!-- 内框：与封面边缘留白，像精装书的压印边框 -->
+                            <Border Margin="9" BorderThickness="1" BorderBrush="#2EFFFFFF"
+                                    CornerRadius="2" IsHitTestVisible="False"/>
+
+                            <StackPanel Margin="28,18,16,18" VerticalAlignment="Center" Spacing="9">
+                                <TextBlock Text="TXT" FontSize="9" CharacterSpacing="180"
+                                           Foreground="White" Opacity="0.62"/>
+                                <TextBlock Text="{x:Bind Title}" FontSize="22" FontWeight="SemiBold"
+                                           Foreground="White" LineHeight="30"
+                                           LineStackingStrategy="BlockLineHeight"
+                                           TextWrapping="Wrap" MaxLines="4"
+                                           TextTrimming="CharacterEllipsis"/>
+                                <Border Width="26" Height="1" HorizontalAlignment="Left"
+                                        Background="#C7D8BE96"/>
+                            </StackPanel>
+                        </Grid>
+
+                        <!-- 图片封面在上层：TXT 没有图片时 Source 为 null，下层文字封面自然可见；
+                             有图片封面时完全盖住文字封面 -->
+                        <Image Source="{x:Bind CoverPath, Converter={StaticResource CoverImageConverter}, Mode=OneWay}"
+                               Stretch="UniformToFill"/>
+                    </Grid>
+                </Border>
+
+                <!-- HorizontalAlignment=Left：让 ActualWidth 等于文字实际宽度，
+                     按下缩放时锚点取文字视觉中心，不会产生横向偏移 -->
+                <TextBlock Grid.Row="1" Text="{x:Bind Title}" Margin="2,8,2,0"
+                           HorizontalAlignment="Left"
+                           TextTrimming="CharacterEllipsis" FontSize="15" FontWeight="SemiBold"/>
+                <TextBlock Grid.Row="2" Text="{x:Bind Author}" Margin="2,3,2,0"
+                           HorizontalAlignment="Left"
+                           TextTrimming="CharacterEllipsis" FontSize="12"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                <!-- ProgressText 会随阅读进度变化：x:Bind 默认 OneTime，
+                     LibraryBook 的 INotifyPropertyChanged 在该模式下完全不生效 -->
+                <TextBlock Grid.Row="3" Text="{x:Bind ProgressText, Mode=OneWay}" Margin="2,3,2,0"
+                           HorizontalAlignment="Left"
+                           FontSize="12" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"/>
+
+                <!-- 选中态：只用一个常驻灰底 + 右上角小勾。
+                     不再叠强调色蒙层与描边——三层（悬停灰底 + 蓝底 + 蓝框）叠在一起会发脏。
+                     灰底用与悬停同款的 ShelfItemHoverBackgroundBrush，
+                     圆角 8 与封面一致，不会出现直角漏出。
+                     由 LibraryBook.IsSelected 驱动（不是容器属性、也不是 VisualState），
+                     容器被虚拟化回收复用时 x:Bind 会自动重新求值，
+                     所以「离开书库再回来」不会残留上一次的选择。
+                     IsHitTestVisible=False 保证点击仍然落到卡片本身。 -->
+                <Grid Grid.Row="0" Grid.RowSpan="4"
+                      Margin="-9"
+                      Visibility="{x:Bind IsSelected, Mode=OneWay}"
+                      IsHitTestVisible="False">
+                    <!-- Margin=-9 抵消外层 DataTemplate 的 9px 内缩，让灰底撑满整个 item。
+                         这样封面外围一圈也是灰的，整卡是一个完整的大灰底，
+                         而不是只在下半部分「垫一条」。颜色用 OutlineBrush（12%），
+                         比悬停那层（4%）深，选中与悬停才分得开。 -->
+                    <Border CornerRadius="8"
+                            Background="{ThemeResource ShelfItemHoverOutlineBrush}"/>
+                    <Border Width="20" Height="20" CornerRadius="10"
+                            HorizontalAlignment="Right" VerticalAlignment="Top"
+                            Margin="0,19,19,0"
+                            Background="{ThemeResource AccentFillColorDefaultBrush}">
+                        <FontIcon Glyph="&#xE73E;" FontSize="9" Foreground="White"/>
+                    </Border>
+                </Grid>
+            </Grid>
+        </DataTemplate>
+        </ResourceDictionary>
+    </Page.Resources>
+
+    <!-- 冷启动整页淡入的初态：与条目 EntranceThemeTransition 并行叠加 -->
+    <Grid x:Name="LibraryRoot" Opacity="0">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+
+        <!-- 搜索/备份/添加/刷新命令栏已永久驻留窗口标题栏（MainWindow.TitleCommands），
+             点击与输入事件由本页导航进入时挂接，书架内容直接顶到标题栏正下方 -->
+
+        <!-- 元数据只能部分恢复时明确提示：本次会话的进度/书签不会写入磁盘，
+             重新导入可重建书库。否则用户会以为保存正常，退出后才发现丢失。 -->
+        <Border x:Name="MetadataWarningBar" Grid.Row="0" HorizontalAlignment="Stretch"
+                VerticalAlignment="Top" Visibility="Collapsed" Padding="16,10"
+                Background="{ThemeResource SystemFillColorCautionBackgroundBrush}"
+                BorderBrush="{ThemeResource SystemFillColorCautionBrush}" BorderThickness="1"
+                CornerRadius="6" Margin="16,8,16,0" Canvas.ZIndex="10">
+            <TextBlock x:Name="MetadataWarningText" TextWrapping="Wrap"
+                       Foreground="{ThemeResource TextFillColorPrimaryBrush}"/>
+        </Border>
+
+        <!-- 首屏封面预解码完成后才填充书单；卡片由 WinUI 原生
+             EntranceThemeTransition 入场。 -->
+        <Grid Grid.Row="0" x:Name="ShelfContent">
+            <GridView x:Name="BooksGrid"
+                      ItemTemplate="{StaticResource BookTemplate}"
+                      ItemContainerStyle="{StaticResource ShelfItemContainerStyle}"
+                      SelectionMode="None"
+                      IsItemClickEnabled="True"
+                      IsMultiSelectCheckBoxEnabled="False"
+                      ItemClick="BooksGrid_ItemClick"
+                      PointerReleased="BooksGrid_PointerReleased"
+                      PointerExited="BooksGrid_PointerExited"
+                      PointerCaptureLost="BooksGrid_PointerCaptureLost"
+                      Padding="16">
+                <!-- WinUI 原生条目入场：真封面解码完成后才创建卡片，
+                     封面与文字一起淡入上滑；后来插入的卡片同样走这个过渡
+                     （EntranceThemeTransition 对「之后加入面板的子元素」生效）。
+                     这里刻意不加 RepositionThemeTransition：官方文档明确写着它
+                     「不适用于 ListView / GridView 这类虚拟化面板」，加了也不生效。 -->
+                <GridView.ItemContainerTransitions>
+                    <TransitionCollection>
+                        <EntranceThemeTransition FromVerticalOffset="40" IsStaggeringEnabled="True"/>
+                    </TransitionCollection>
+                </GridView.ItemContainerTransitions>
+                <GridView.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <ItemsWrapGrid Orientation="Horizontal"/>
+                    </ItemsPanelTemplate>
+                </GridView.ItemsPanel>
+            </GridView>
+
+            <!-- 多选操作栏：WinUI 原生 CommandBar + AppBarButton，不自绘外观。
+                 贴底整宽；IsOpen=True 让命令常显（否则只显示一个溢出按钮），
+                 命令只有 4 个，关掉溢出按钮避免出现多余的「...」。
+                 计数用 AppBarElementContainer 塞进命令区，仍是原生布局的一部分。 -->
+            <Border x:Name="SelectionBar" Visibility="Collapsed"
+                    HorizontalAlignment="Center" VerticalAlignment="Bottom"
+                    Margin="16,0,16,20" Padding="4" CornerRadius="8"
+                    Background="{ThemeResource SolidBackgroundFillColorSecondaryBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                    BorderThickness="1">
+                <StackPanel Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+                    <TextBlock x:Name="SelectionCountText" Text="已选 0 本"
+                               Margin="10,0,6,0" VerticalAlignment="Center"
+                               FontSize="13" FontWeight="SemiBold"
+                               Foreground="{ThemeResource TextFillColorPrimaryBrush}"/>
+                    <!-- 这四个按钮不设 Padding / FontSize / Background：
+                         保持 WinUI 默认 Button 的尺寸与视觉状态，
+                         与阅读页底部「上一章 / 下一章」的悬停、按压反馈完全一致。 -->
+                    <Button x:Name="SelectionSelectAllButton" Content="全选"
+                            Click="SelectionSelectAll_Click"/>
+                    <Button x:Name="SelectionBackupButton" Content="备份"
+                            Click="SelectionBackup_Click" IsEnabled="False"/>
+                    <Button x:Name="SelectionDeleteButton" Content="删除"
+                            Click="SelectionDelete_Click" IsEnabled="False"/>
+                    <!-- 不设 ToolTip：多选栏本身就是浮层，悬浮提示会遮挡按钮 -->
+                    <Button x:Name="SelectionExitButton"
+                            Content="退出"
+                            Click="SelectionExit_Click"/>
+                </StackPanel>
+            </Border>
+
+            <StackPanel x:Name="EmptyHint" HorizontalAlignment="Center" VerticalAlignment="Center"
+                        Spacing="12" Visibility="Collapsed">
+                <FontIcon Glyph="&#xE736;" FontSize="64" HorizontalAlignment="Center"
+                          Foreground="{ThemeResource TextFillColorTertiaryBrush}"/>
+                <TextBlock Text="书库还是空的" FontSize="20" HorizontalAlignment="Center"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                <TextBlock Text="点击右上角「导入」导入 EPUB 或 TXT 电子书" FontSize="14"
+                           HorizontalAlignment="Center"
+                           Foreground="{ThemeResource TextFillColorTertiaryBrush}"/>
+            </StackPanel>
+
+            <!-- 仅备份等耗时批处理期间启用；导入很快，不再显示转圈 -->
+            <ProgressRing x:Name="LoadingRing" Width="48" Height="48" IsActive="False"
+                          HorizontalAlignment="Center" VerticalAlignment="Center"/>
+
+            <!-- 刷新完成后的轻量提示：不抢焦点、不参与命中测试，2 秒后自动淡出。
+                 用卡片底色 + 描边而不是 ContentDialog，一次刷新不该打断阅读流 -->
+            <!-- 与多选操作栏（SelectionBar）保持同一套外观：
+                 同样的圆角、底色、描边与底部间距，两个浮层切换时不会「一个方一个圆」。 -->
+            <Border x:Name="RefreshToast"
+                    HorizontalAlignment="Center" VerticalAlignment="Bottom"
+                    Margin="0,0,0,20" Padding="14,9" CornerRadius="8"
+                    BorderThickness="1" Opacity="0"
+                    Background="{ThemeResource SolidBackgroundFillColorSecondaryBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                    Visibility="Collapsed" IsHitTestVisible="False">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <FontIcon Glyph="&#xE73E;" FontSize="14"
+                              Foreground="{ThemeResource SystemFillColorSuccessBrush}"/>
+                    <TextBlock x:Name="RefreshToastText" Text="书架已刷新" FontSize="12"
+                               AutomationProperties.LiveSetting="Polite"
+                               VerticalAlignment="Center"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                </StackPanel>
+            </Border>
+        </Grid>
+    </Grid>
+</Page>

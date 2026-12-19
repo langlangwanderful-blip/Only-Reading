@@ -1,0 +1,10 @@
+{
+  "profiles": {
+    "只是阅读 (Package)": {
+      "commandName": "MsixPackage"
+    },
+    "只是阅读 (Unpackaged)": {
+      "commandName": "Project"
+    }
+  }
+}
