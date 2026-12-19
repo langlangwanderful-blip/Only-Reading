@@ -1,0 +1,28 @@
+# 生成物：编译输出、NuGet 还原缓存、MSIX 打包产物
+**/bin/
+**/obj/
+**/AppPackages/
+**/BundleArtifacts/
+**/_package/
+**/.vs/
+
+# 本地 / 用户相关文件
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+**/Package.StoreAssociation.xml
+
+# 签名材料与安装包（绝不能随源码分发）
+*.pfx
+*.cer
+*.appxsym
+*.msix
+*.msixbundle
+*.msixupload
+
+# 本地排障产物
+_shots/
+_baseline/
+*.corrupted-*.json
+*.tmp
